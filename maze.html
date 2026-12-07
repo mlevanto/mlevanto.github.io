@@ -1,0 +1,1673 @@
+<html>
+<head>
+<title>Impossible Maze</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>
+"use strict";
+
+onload = function () {
+
+// show the game
+
+document.getElementById("noscript").style.display = "none";
+document.getElementById("main").style.display = "block";
+
+var IMAGE = document.getElementById("image");
+if (!IMAGE.getContext) return;
+var image = IMAGE.getContext("2d");
+if (!image) return;
+
+document.body.style.overflow = "clip";
+
+// display elements
+
+var INTRO = document.getElementById("intro");
+var FINALE = document.getElementById("finale");
+
+// popups
+
+function close_popup() {
+  onkeydown = onkeydown_normal;
+  setTimeout( function () {
+      INTRO.style.display = 'none';
+      FINALE.style.display = 'none';
+    }, 500);
+}
+
+function open_popup(POPUP) {
+  POPUP.style.display = 'block';
+  onkeydown = onkeydown_popup;
+}
+
+// language selection
+
+var ui_language = "common";
+
+function set_language(new_language) {
+  if (new_language) {
+    ui_language = new_language;
+  } else if (ui_language == "common") {
+    ui_language = "suomi";
+  } else if (ui_language == "suomi") {
+    ui_language = "svenska";
+  } else {
+    ui_language = "common";
+  }
+  MAIN.setAttribute("data-lang", ui_language);
+}
+
+var score = 0;
+
+var TASK = document.getElementById("task");
+
+// animation timer
+
+var animation_time = 0;
+
+var animation_timer = null;
+var animation_callback = null;
+
+function myRequestAnimationFrame(callback) {
+  if (!animation_timer) {
+    animation_timer = setInterval(animation_timerHandler, 40);
+  }
+  animation_callback = callback;
+}
+
+function animation_timerHandler() {
+  animation_time += 40;
+  if (animation_callback) {
+    var callback = animation_callback;
+    animation_callback = null;
+    callback(animation_time);
+  } else {
+    clearInterval(animation_timer);
+    animation_timer = null;
+  }
+}
+
+var requestAnimationFrame = window['requestAnimationFrame']
+                         || window['mozRequestAnimationFrame']
+                         || window['msRequestAnimationFrame']
+                         || window['oRequestAnimationFrame']
+                         || myRequestAnimationFrame;
+
+var image_half_width = 400;
+var image_horizon_height = 300;
+var image_width = 800;
+var image_height = 600;
+
+const pi = Math.PI; 
+const half_pi = pi / 2;
+
+var view_wx = 19;
+var view_wy = -14;
+var view_wh = 1.2;
+var view_wd = 0;
+var view_ws = 0;
+var view_wc = 1;
+
+var inside = false;
+
+var maze_length = 25;
+var maze_width = 25;
+
+const coded = "6Lxiu9U81yp-E7&[BrItv@$50^i:*6rUf<181yhE(s<FTrcr~@$,zC$26M+"
+            + "n4^Y84VX~$6?~tf.kP:Bjg.U&6Lxo<lQ84U{*$V?~iS|&|:UVo?If6v]l\\"
+            + "$q?J,BjRk<E9#K2<9u[3UKR5+mw=)U:Ub->@f<%{<Jm%?I:?e^~6v]g:H6:"
+            + "Bjm\\5w?_[R8lQ?Kr.^L&6v]l\\^n:UhxmN+<E.4)-e?Kr.?NZ6vlgiMx>4"
+            + "]*wSB<'/87\\a81zj>8R/_E?eb^@$-_::n2yd9R<q81yp-E66z)exf>";
+
+const hallway = [ 15, 13, 16, 15, 15, 15, 15, 13, 12,
+                  13, 17, 10, 11, 10, 11, 10, 14, 10,
+                  13, 17, 19, 15, 15, 15, 15, 15, 12,
+                  13, 17, 19, 19, 19, 11, 10, 11, 10 ];
+
+function features(wx, wy) {
+  var ans = 15;
+  if (inside) {
+    var i = 21 * wx + wy - 44;
+    var k = i % 11;
+    var b = 7 * ((i - k) / 11);
+    var s = coded.substring(b, b + 7);
+    var v = 0;
+    for (var j = 0; j < 7; j++) {
+      v = 92 * v + (s.charCodeAt(j) - 35);
+    }
+    ans = (v / 2**(4*(10 - k))) & 15;
+  } else if (wx >= 0 && wx < 25 && wy >= 0 && wy < 25) {
+    if (wx > 15 && wx < 23 && wy < 9) {
+      var i = 9 * Math.abs(19 - wx) + wy;
+      ans = hallway[i];
+    } else if (wx == 0 || wx == 24 || wy == 0 || wy == 24) {
+      ans = 13;
+    } else if (wx == 1 || wx == 23) {
+      if (wy == 1 || wy == 23) {
+        ans = 13;
+      } else {
+        ans = 18;
+      }
+    } else if (wy == 1 || wy == 23) {
+      ans = 17;
+    } else if (wx == 2 || wx == 22 || wy == 2 || wy == 22) {
+      ans = 19;
+    }
+  } else if (wx == 19 && wy < 0) {
+    ans = 18;
+  } else if ((wx == 18 || wx == 20) && wy < 0) {
+    ans = 13;
+  } else if ((wx + wy) & 1) {
+    ans = 13;
+  }
+  return ans;
+}
+
+function map_point(w) {
+  var tx = w.wx - view_wx;
+  var ty = w.wy - view_wy;
+  var th = (w.wh || 0) - view_wh;
+  var vx = view_wc * tx - view_ws * ty;
+  var vy = view_ws * tx + view_wc * ty;
+  var v = {vx:vx, vy:vy, vh:th};
+  return v; 
+}
+
+function trim_shape(shape_v, cx, cy, ch, c) {
+  if (!shape_v || shape_v.length < 3) return [];
+  var ans = [];
+  var v1 = shape_v[shape_v.length - 1];
+  var w1 = cx * v1.vx + cy * v1.vy + ch * v1.vh + c;
+  var w2;
+  for (var i = 0; i < shape_v.length; i++) {
+    var v2 = shape_v[i];
+    w2 = cx * v2.vx + cy * v2.vy + ch * v2.vh + c;
+    if (w1 < 0) {
+      if (w2 < 0) {
+      } else {
+        var p = w2 / (w2 - w1);
+        var nx = v2.vx + p * (v1.vx - v2.vx);
+        var ny = v2.vy + p * (v1.vy - v2.vy);
+        var nh = v2.vh + p * (v1.vh - v2.vh);
+        ans.push({vx:nx, vy:ny, vh:nh});
+        ans.push(v2);
+      }
+      v1 = v2;
+      w1 = w2;
+    } else {
+      if (w2 < 0) {
+        var p = w1 / (w1 - w2);
+        var nx = v1.vx + p * (v2.vx - v1.vx);
+        var ny = v1.vy + p * (v2.vy - v1.vy);
+        var nh = v1.vh + p * (v2.vh - v1.vh);
+        ans.push({vx:nx, vy:ny, vh:nh});
+      } else {
+        ans.push(v2);
+      }
+    }
+    v1 = v2;
+    w1 = w2;
+  }
+  if (ans.length < 3) ans = [];
+  return ans;
+}
+
+function map_shape(w) {
+  if (!w || w.length < 3) return [];
+  var ans = [];
+  for (var i = 0; i < w.length; i++) {
+    ans[i] = map_point(w[i]);
+  }
+  ans = trim_shape(ans, 0, 1, 0, -0.2);
+  ans = trim_shape(ans, 1, 2, 0, 0);
+  ans = trim_shape(ans, -1, 2, 0, 0);
+  return ans;
+}
+
+function project_point(v) {
+  var x = image_half_width + image_scale * v.vx / v.vy;
+  var y = image_horizon_height - image_scale * v.vh / v.vy;
+  return {ix:x, iy:y};
+}
+
+function draw_shape (shape_w, color1, color2) {
+  var color = color1;
+  if (shape_w[0].wh != shape_w[1].wh) {
+    var ax = shape_w[1].wx - view_wx;
+    var ay = shape_w[1].wy - view_wy;
+    var bx = shape_w[2].wx - view_wx;
+    var by = shape_w[2].wy - view_wy;
+    if (bx * ay < ax * by) {
+      color = color2;
+    }
+  }
+  var shape_v = map_shape(shape_w);
+  if (color && shape_v.length > 2) {
+    image.fillStyle = color;
+    image.beginPath();
+    var p = project_point(shape_v[0]);
+    image.moveTo(p.ix, p.iy);
+    for (var i = 1; i < shape_v.length; i++) {
+      var p = project_point(shape_v[i]);
+      image.lineTo(p.ix, p.iy);
+    }
+    image.fill();
+  }
+} 
+
+var wall_colors = [ "yellow", "green", "black", "pink",
+               "red", "blue", "white" ];
+
+var symbol = [ [ {wx:3.91, wy:3.97, wh: 1.08},
+                    {wx:3.91, wy:3.97, wh: 1.20},
+                    {wx:3.93, wy:3.95, wh: 1.20},
+                    {wx:3.93, wy:3.95, wh: 1.16},
+                    {wx:3.95, wy:3.93, wh: 1.16},
+                    {wx:3.95, wy:3.93, wh: 1.20},
+                    {wx:3.97, wy:3.91, wh: 1.20},
+                    {wx:3.97, wy:3.91, wh: 1.08},
+                    {wx:3.95, wy:3.93, wh: 1.08},
+                    {wx:3.95, wy:3.93, wh: 1.12},
+                    {wx:3.93, wy:3.95, wh: 1.12},
+                    {wx:3.93, wy:3.95, wh: 1.08} ],
+               [ {wx:3.97, wy:20.09, wh: 1.08},
+                    {wx:3.97, wy:20.09, wh: 1.12},
+                    {wx:3.95, wy:20.07, wh: 1.12},
+                    {wx:3.95, wy:20.07, wh: 1.20},
+                    {wx:3.93, wy:20.05, wh: 1.20},
+                    {wx:3.93, wy:20.05, wh: 1.12},
+                    {wx:3.91, wy:20.03, wh: 1.12},
+                    {wx:3.91, wy:20.03, wh: 1.08} ],
+               [ {wx:20.03, wy:3.91, wh: 1.08},
+                    {wx:20.03, wy:3.91, wh: 1.16},
+                    {wx:20.05, wy:3.93, wh: 1.16},
+                    {wx:20.05, wy:3.93, wh: 1.20},
+                    {wx:20.07, wy:3.95, wh: 1.20},
+                    {wx:20.07, wy:3.95, wh: 1.16},
+                    {wx:20.09, wy:3.97, wh: 1.16},
+                    {wx:20.09, wy:3.97, wh: 1.08},
+                    {wx:20.07, wy:3.95, wh: 1.08},
+                    {wx:20.07, wy:3.95, wh: 1.12},
+                    {wx:20.05, wy:3.93, wh: 1.12},
+                    {wx:20.05, wy:3.93, wh: 1.08} ],
+               [ {wx:20.09, wy:20.03, wh: 1.08},
+                    {wx:20.09, wy:20.03, wh: 1.21},
+                    {wx:20.03, wy:20.09, wh: 1.20},
+                    {wx:20.03, wy:20.09, wh: 1.08},
+                    {wx:20.05, wy:20.07, wh: 1.08},
+                    {wx:20.05, wy:20.07, wh: 1.16},
+                    {wx:20.07, wy:20.05, wh: 1.16},
+                    {wx:20.07, wy:20.05, wh: 1.08} ] ];
+
+function draw_place(wx, wy) {
+  var c = features(wx, wy);
+  switch (c) {
+    case 3: case 4: case 5: case 6: case 10: {
+      draw_shape( [ {wx:wx+0.1, wy:wy+0.02, wh: 0},
+                    {wx:wx+0.1, wy:wy+0.02, wh: 2},
+                    {wx:wx+0.02, wy:wy+0.1, wh: 2},
+                    {wx:wx+0.02, wy:wy+0.1, wh: 0} ], "white");
+      draw_shape( [ {wx:wx+0.02, wy:wy+0.1, wh: 0},
+                    {wx:wx+0.02, wy:wy+0.1, wh: 2},
+                    {wx:wx-0.02, wy:wy+0.1, wh: 2},
+                    {wx:wx-0.02, wy:wy+0.1, wh: 0} ], "goldenrod");
+      draw_shape( [ {wx:wx-0.02, wy:wy+0.1, wh: 0},
+                    {wx:wx-0.02, wy:wy+0.1, wh: 2},
+                    {wx:wx-0.1, wy:wy+0.02, wh: 2},
+                    {wx:wx-0.1, wy:wy+0.02, wh: 0} ], "white");
+      draw_shape( [ {wx:wx-0.1, wy:wy+0.02, wh: 0},
+                    {wx:wx-0.1, wy:wy+0.02, wh: 2},
+                    {wx:wx-0.1, wy:wy-0.02, wh: 2},
+                    {wx:wx-0.1, wy:wy-0.02, wh: 0} ], "goldenrod");
+      draw_shape( [ {wx:wx-0.1, wy:wy-0.02, wh: 0},
+                    {wx:wx-0.1, wy:wy-0.02, wh: 2},
+                    {wx:wx-0.02, wy:wy-0.1, wh: 2},
+                    {wx:wx-0.02, wy:wy-0.1, wh: 0} ], "white");
+      draw_shape( [ {wx:wx-0.02, wy:wy-0.1, wh: 0},
+                    {wx:wx-0.02, wy:wy-0.1, wh: 2},
+                    {wx:wx+0.02, wy:wy-0.1, wh: 2},
+                    {wx:wx+0.02, wy:wy-0.1, wh: 0} ], "goldenrod");
+      draw_shape( [ {wx:wx+0.02, wy:wy-0.1, wh: 0},
+                    {wx:wx+0.02, wy:wy-0.1, wh: 2},
+                    {wx:wx+0.1, wy:wy-0.02, wh: 2},
+                    {wx:wx+0.1, wy:wy-0.02, wh: 0} ], "white");
+      draw_shape( [ {wx:wx+0.1, wy:wy-0.02, wh: 0},
+                    {wx:wx+0.1, wy:wy-0.02, wh: 2},
+                    {wx:wx+0.1, wy:wy+0.02, wh: 2},
+                    {wx:wx+0.1, wy:wy+0.02, wh: 0} ], "goldenrod");
+      if (c != 10) {
+        var shape = symbol[c - 3];
+        draw_shape(shape, "black");
+      }
+    } break;
+    case 9: {
+      draw_shape( [ {wx:wx+0.15, wy:wy-0.1, wh: 0},
+                    {wx:wx+0.15, wy:wy-0.1, wh: 2},
+                    {wx:wx+0.15, wy:wy+0.1, wh: 2},
+                    {wx:wx+0.15, wy:wy+0.1, wh: 0} ], "green");
+      draw_shape( [ {wx:wx+0.1, wy:wy-0.15, wh: 0},
+                    {wx:wx+0.1, wy:wy-0.15, wh: 2},
+                    {wx:wx+0.15, wy:wy-0.1, wh: 2},
+                    {wx:wx+0.15, wy:wy-0.1, wh: 0} ], "gold");
+      draw_shape( [ {wx:wx-0.1, wy:wy-0.15, wh: 0},
+                    {wx:wx-0.1, wy:wy-0.15, wh: 2},
+                    {wx:wx+0.1, wy:wy-0.15, wh: 2},
+                    {wx:wx+0.1, wy:wy-0.15, wh: 0} ], "red");
+      draw_shape( [ {wx:wx-0.15, wy:wy-0.1, wh: 0},
+                    {wx:wx-0.15, wy:wy-0.1, wh: 2},
+                    {wx:wx-0.1, wy:wy-0.15, wh: 2},
+                    {wx:wx-0.1, wy:wy-0.15, wh: 0} ], "gold");
+      draw_shape( [ {wx:wx-0.15, wy:wy+0.1, wh: 0},
+                    {wx:wx-0.15, wy:wy+0.1, wh: 2},
+                    {wx:wx-0.15, wy:wy-0.1, wh: 2},
+                    {wx:wx-0.15, wy:wy-0.1, wh: 0} ], "white");
+      draw_shape( [ {wx:wx-0.1, wy:wy+0.15, wh: 0},
+                    {wx:wx-0.1, wy:wy+0.15, wh: 2},
+                    {wx:wx-0.15, wy:wy+0.1, wh: 2},
+                    {wx:wx-0.15, wy:wy+0.1, wh: 0} ], "gold");
+      draw_shape( [ {wx:wx+0.1, wy:wy+0.15, wh: 0},
+                    {wx:wx+0.1, wy:wy+0.15, wh: 2},
+                    {wx:wx-0.1, wy:wy+0.15, wh: 2},
+                    {wx:wx-0.1, wy:wy+0.15, wh: 0} ], "black");
+      draw_shape( [ {wx:wx+0.15, wy:wy+0.1, wh: 0},
+                    {wx:wx+0.15, wy:wy+0.1, wh: 2},
+                    {wx:wx+0.1, wy:wy+0.15, wh: 2},
+                    {wx:wx+0.1, wy:wy+0.15, wh: 0} ], "gold");
+    } break;
+    case 11: {
+      if (inside) {
+        var color1 = wall_colors[(29 + 4 * wx - wy) % 7];
+        var color2 = wall_colors[(3 + 3 * wx + wy) % 7];
+      } else {
+        var color1 = wall_colors[(29 + 4 * wx - wy) % 7];
+        var color2 = wall_colors[(3 + 3 * wx + wy) % 7];
+      }
+      draw_shape( [ {wx:wx, wy:wy-0.9, wh:0},
+                    {wx:wx, wy:wy-0.9, wh:2},
+                    {wx:wx, wy:wy+0.9, wh:2},
+                    {wx:wx, wy:wy+0.9, wh:0} ], color1, color2);
+    } break;
+    case 12: {
+      if (inside) {
+        var color1 = wall_colors[(5 + wx + 4 * wy) % 7];
+        var color2 = wall_colors[(27 - wx + 3 * wy) % 7];
+      } else {
+        var color1 = wall_colors[(0 + wx + 4 * wy) % 7];
+        var color2 = wall_colors[(25 - wx + 3 * wy) % 7];
+      }
+      draw_shape( [ {wx:wx+0.9, wy:wy, wh:0},
+                    {wx:wx+0.9, wy:wy, wh:2},
+                    {wx:wx-0.9, wy:wy, wh:2},
+                    {wx:wx-0.9, wy:wy, wh:0} ], color1, color2);
+      } break;
+  }
+}
+
+const wall_texts = { common:"I|M|POSSIBL|E",
+                     suomi:"M|||A||HDO||T||ON",
+                     svenska: "O|M|Ö|JL|IG" };
+
+var letter_shapes = {
+  A: [ {x:0, y:0}, {x:0.5, y:1.25}, {x:1, y:0}, {x:0.79, y:0}, {x:0.5, y:0.71},
+       {x:0.22, y:0}, {x:0, y:0}, {x:0.3, y:0.4}, {x:0.7, y:0.4},
+       {x:0.8, y:0.2}, {x:0.2, y:0.2}, {x:0, y:0}, ],
+  B: [ {x:0, y:0}, {x:0, y:1.2}, {x: 0.8, y:1.2}, {x:1, y: 1}, {x:1, y:0.7},
+       {x:0.9, y:0.6}, {x:1, y:0.5}, {x:1, y:0.2}, {x:0.8, y:0}, {x:0.1, y:0},
+       {x:0.1, y:0.2}, {x:0.72, y:0.2}, {x:0.8, y:0.28}, {x:0.8, y:0.42},
+       {x:0.72, y:0.5}, {x:0.1, y:0.5}, {x:0.1, y:0.7}, {x:0.72, y:0.7},
+       {x:0.8, y:0.78}, {x:0.8, y:0.92}, {x:0.72, y:1}, {x:0.2, y:1},
+       {x:0.2, y:0}, ],
+  D: [ {x:0, y:0.0}, {x:0, y:1.2}, {x:0.8, y:1.2}, {x:1, y:1}, {x:1, y:0.2},
+       {x:0.8, y:0}, {x:0, y:0}, {x:0.2, y:0.5}, {x:0.2, y:0.2},
+       {x:0.72, y:0.2}, {x:0.8, y:0.28}, {x:0.8, y:0.92}, {x:0.72, y:1},
+       {x:0.2, y:1}, {x:0.2, y:0.5} ],
+  E: [ {x:0, y:0}, {x:0, y:1.2}, {x:0.8, y:1.2}, {x:0.8, y:1}, {x:0.2, y:1},
+       {x:0.2, y:0.7}, {x:0.6, y:0.7}, {x:0.6, y:0.5}, {x:0.2, y:0.5},
+       {x:0.2, y: 0.2}, {x:0.8, y:0.2}, {x:0.8, y:0} ],
+  G: [ {x:0, y:0.2}, {x:0, y:1}, {x:0.2, y:1.2}, {x:0.8, y:1.2}, {x:1, y:1},
+       {x:1, y:0.85}, {x:0.8, y:0.85}, {x:0.8, y:.92}, {x:0.72, y:1},
+       {x:0.28, y:1}, {x:0.2, y:0.92}, {x:0.2, y:0.28}, {x:0.28, y:0.2},
+       {x:0.72, y:0.2}, {x:0.8, y:0.28}, {x:0.8, y:0.4}, {x:0.6, y:0.4},
+       {x:0.6, y:0.6}, {x:1, y:0.6}, {x:1, y:0.2}, {x:0.8, y:0}, {x:0.2, y:0} ],
+  H: [ {x:0, y:0}, {x:0, y:1.2}, {x:0.2, y:1.2}, {x:0.2, y:0.7}, {x:0.6, y:0.7},
+       {x:0.6, y:1.2}, {x:0.8, y:1.2}, {x:0.8, y:0}, {x:0.6, y:0},
+       {x:0.6, y:0.5}, {x:0.2, y:0.5}, {x:0.2, y:0} ],
+  I: [ {x:0, y:0}, {x:0, y:1.2}, {x: 0.2, y:1.2}, {x:0.2, y: 0} ],
+  J: [ {x:0, y:0.2}, {x:0, y:0.35}, {x:0.2, y:0.35}, {x:0.2, y:0.28},
+       {x:0.28, y:0.2}, {x:0.52, y:0.2}, {x:0.6, y:0.28}, {x:0.6, y:1.2},
+       {x:0.8, y:1.2}, {x:0.8, y:0.2}, {x:0.6, y:0}, {x:0.2, y:0} ],
+  L: [ {x:0, y:0}, {x:0, y:1.2}, {x: 0.2, y:1.2}, {x:0.2, y: 0.2},
+       {x:0.8, y:0.2}, {x:0.8, y:0} ],
+  M: [ {x:0, y:0}, {x:0.2, y:1.25}, {x:0.6, y:0.4}, {x:1, y:1.25},
+       {x:1.2, y:0}, {x:1, y:0}, {x:0.9, y:0.6}, {x:0.6, y:-0.05},
+       {x:0.29, y:0.58}, {x:0.2, y:0} ],
+  N: [ {x:0, y:0}, {x:0, y:1.25}, {x:0.7, y:0.47}, {x:0.7, y:1.2},
+       {x:0.9, y:1.2}, {x:0.9, y:-0.05}, {x:0.2, y:0.73}, {x:0.2, y:0} ],
+  O: [ {x:0, y:0.5}, {x:0, y:1}, {x:0.2, y:1.2}, {x:0.8, y:1.2}, {x:1, y:1},
+       {x:1, y:0.2}, {x:0.8, y:0}, {x:0.2, y:0}, {x:0, y:0.2}, {x:0, y:0.5},
+       {x:0.2, y:0.5}, {x:0.2, y:0.28}, {x:0.28, y:0.2}, {x:0.72, y:0.20},
+       {x:0.8, y:0.28}, {x:0.8, y:0.92}, {x:0.72, y:1}, {x:0.28, y:1},
+       {x:0.2, y:0.92}, {x:0.2, y:0.5} ],
+  P: [ {x:0, y:0}, {x:0, y:1.2}, {x: 0.8, y:1.2}, {x:1, y: 1}, {x:1, y:0.6},
+       {x:0.8, y:0.4}, {x:0.1, y:0.4}, {x:0.1, y:0.6}, {x:0.72, y:0.6},
+       {x:0.8, y:0.68}, {x:0.8, y:0.92}, {x:0.72, y:1}, {x:0.2, y:1},
+       {x:0.2, y:0} ],
+  S: [ {x:0, y:0.2}, {x:0, y:0.35}, {x:0.2, y:0.35}, {x:0.2, y:0.28},
+       {x:0.28, y:0.2}, {x:0.72, y:0.2}, {x:0.8, y:0.28}, {x:0.8, y:0.42},
+       {x:0.72, y:0.5}, {x:0.2, y:0.5}, {x:0, y:0.7}, {x:0, y:1},
+       {x:0.2, y:1.2}, {x:0.8, y:1.2}, {x:1, y:1}, {x:1, y:0.85},
+       {x:0.8, y:0.85}, {x:0.8, y:0.92}, {x:0.72, y:1}, {x:0.28, y:1},
+       {x:0.2, y:0.92}, {x:0.2, y:0.78}, {x:0.28, y:0.7}, {x:0.78, y:0.7},
+       {x:1, y:0.54}, {x:1, y:0.2}, {x:0.8, y:0}, {x:0.2, y:0} ],
+  T: [ {x:0, y:1}, {x:0, y:1.2}, {x:1, y:1.2}, {x:1, y:1}, {x:0.6, y:1},
+       {x:0.6, y:0}, {x:0.4, y:0.0}, {x:0.4, y:1} ],
+  Ö: [ {x:0, y:0.5}, {x:0, y:1}, {x:0.2, y:1.2}, {x:0.2, y:1.5}, {x:0.4, y:1.5},
+       {x:0.4, y:1.3}, {x:0.2, y: 1.3}, {x:0.2, y:1.2}, {x:0.8, y:1.2},
+       {x:0.8, y:1.3}, {x:0.6, y:1.3}, {x:0.6, y:1.5}, {x:0.8, y:1.5},
+       {x:0.8, y:1.2}, {x:1, y:1}, {x:1, y:0.2}, {x:0.8, y:0}, {x:0.2, y:0},
+       {x:0, y:0.2}, {x:0, y:0.5}, {x:0.2, y:0.5}, {x:0.2, y:0.28},
+       {x:0.28, y:0.2}, {x:0.72, y:0.20}, {x:0.8, y:0.28}, {x:0.8, y:0.92},
+       {x:0.72, y:1}, {x:0.28, y:1}, {x:0.2, y:0.92}, {x:0.2, y:0.5} ],
+};
+
+function draw_wall_text() {
+  var wall_text = wall_texts[ui_language];
+  var pos = 3.8;
+  for (var i = 0; i < wall_text.length; i++) {
+    var c = wall_text.charAt(i);
+    if (c == '|') {
+      pos -= 0.05;
+    } else {
+      var ls = letter_shapes[c];
+      if (ls) {
+        var shape = [];
+        var end_pos = pos;
+        for (var j = 0; j < ls.length; j++) {
+          shape[j] = {wx: pos + ls[j].x, wy: 1.8, wh: ls[j].y + 0.4};
+          if (end_pos < shape[j].wx) end_pos = shape[j].wx;
+        }
+        draw_shape(shape, "black");
+        pos = end_pos + 0.4;
+      }
+    }
+  }
+}
+
+function draw_vent() { // left side ventilation grille
+  draw_shape( [ {wx:1.8, wy:16, wh:1.6}, {wx:1.8, wy:16, wh:1.8},
+                {wx:1.8, wy:14, wh:1.8}, {wx:1.8, wy:14, wh:1.6} ],
+                "gainsboro" );
+  draw_shape( [ {wx:1.8, wy:15.97, wh:1.75}, {wx:1.8, wy:15.97, wh:1.77},
+                {wx:1.8, wy:14.03, wh:1.77}, {wx:1.8, wy:14.03, wh:1.75} ],
+                "black" );
+  draw_shape( [ {wx:1.8, wy:15.97, wh:1.71}, {wx:1.8, wy:15.97, wh:1.73},
+                {wx:1.8, wy:14.03, wh:1.73}, {wx:1.8, wy:14.03, wh:1.71} ],
+                "black" );
+  draw_shape( [ {wx:1.8, wy:15.97, wh:1.67}, {wx:1.8, wy:15.97, wh:1.69},
+                {wx:1.8, wy:14.03, wh:1.69}, {wx:1.8, wy:14.03, wh:1.67} ],
+                "black" );
+  draw_shape( [ {wx:1.8, wy:15.97, wh:1.63}, {wx:1.8, wy:15.97, wh:1.65},
+                {wx:1.8, wy:14.03, wh:1.65}, {wx:1.8, wy:14.03, wh:1.63} ],
+                "black" );
+}
+
+function draw_hatch() { // right side service hatch
+  draw_shape( [ {wx: 22.2, wy:12.8, wh:0.03}, {wx: 22.2, wy:12.8, wh:0.43},
+                {wx: 22.2, wy:13.2, wh:0.43}, {wx: 22.2, wy:13.2, wh:0.03} ],
+                "black" );
+  draw_shape( [ {wx: 22.2, wy:12.83, wh:0.06}, {wx: 22.2, wy:12.83, wh:0.40},
+                {wx: 22.2, wy:13.17, wh:0.40}, {wx: 22.2, wy:13.17, wh:0.06} ],
+                "lightsteelblue" );
+  draw_shape( [ {wx: 22.2, wy:12.85, wh:0.21}, {wx: 22.2, wy:12.85, wh:0.26},
+                {wx: 22.2, wy:12.86, wh:0.26}, {wx: 22.2, wy:12.86, wh:0.21} ],
+                "black" );
+}
+
+function draw_backdoor
+(
+) { // back side big maintenance door
+  draw_shape( [ {wx:12.88, wy:22.2, wh:1.88}, {wx:12.9, wy:22.2, wh:0.02},
+                {wx:11.12, wy:22.2, wh:0.02}, {wx:11.12, wy:22.2, wh:1.88} ],
+                "aliceblue" );
+  draw_shape( [ {wx:12.9, wy:22.2, wh:1.9}, {wx:12.9, wy:22.2, wh:0},
+                {wx:11.1, wy:22.2, wh:0}, {wx:11.1, wy:22.2, wh:1.86},
+                {wx:11.14, wy:22.2, wh:1.86}, {wx:11.14, wy:22.2, wh:0.04},
+                {wx:12.86, wy:22.2, wh:0.04}, {wx:12.86, wy:22.2, wh:1.86},
+                {wx:12.02, wy:22.2, wh:1.86}, {wx:12.02, wy:22.2, wh:0.04},
+                {wx:11.98, wy:22.2, wh:0.04}, {wx:11.98, wy:22.2, wh:1.86},
+                {wx:11.1, wy:22.2, wh:1.86}, {wx:11.1, wy:22.2, wh:1.9} ],
+                "black");
+  draw_shape( [ {wx:11.94, wy:22.2, wh:0.71}, {wx:11.94, wy:22.2, wh:0.73},
+                {wx:11.84, wy:22.2, wh:0.73}, {wx:11.84, wy:22.2, wh:0.71} ],
+                "black");
+}
+
+function draw() {
+
+  if (!inside) {
+
+  // sky
+
+    var color = image.createLinearGradient(0, 0, 0, image_horizon_height);
+    color.addColorStop(0, "#0055FF");
+    color.addColorStop(1, "#EEEEFF");
+
+    image.fillStyle = color;
+    image.fillRect(0, 0, 2 * image_half_width, image_horizon_height);
+
+  // ground
+
+    var color = image.createLinearGradient(0, image_horizon_height,
+                                             0, image_height);
+    color.addColorStop(0, "#AAFFCC");
+    color.addColorStop(0.2, "#00EE00");
+    color.addColorStop(1, "#00EE00");
+
+    image.fillStyle = color;
+    image.fillRect(0, image_horizon_height, 2 * image_half_width,
+                              image_height - image_horizon_height);
+
+    draw_shape( [ {wx:-0.2, wy:-0.2}, {wx:-0.2, wy:24.2}, {wx:24.2, wy:24.2},
+                  {wx:24.2, wy:-0.2} ], "green" );
+
+  // path
+
+    if (view_wd < 1 || view_wd > 3) {
+      var color = "green";
+    } else {
+      var color = image.createLinearGradient(0, image_horizon_height,
+                                             0, image_height);
+      color.addColorStop(0, "#AACC66");
+      color.addColorStop(0.3, "#008000");
+      color.addColorStop(1, "#008000");
+    }
+
+    draw_shape( [ {wx:17.8, wy:-1000, wh: 0}, {wx:17.8, wy:0.2, wh:0},
+                  {wx:20.2, wy:0.2, wh:0}, {wx:20.2, wy:-1000, wh:0} ],
+                  color);
+
+    if (view_wd < 1 || view_wd > 3) {
+      var color = "tan";
+    } else {
+      var color = image.createLinearGradient(0, image_horizon_height,
+                                             0, image_height);
+      color.addColorStop(0, "#E4DDAA");
+      color.addColorStop(0.3, "#D2B48C");
+      color.addColorStop(1, "#D2B48C");
+    }
+
+    draw_shape( [ {wx:19.8, wy:0.2, wh:0}, {wx:19.8, wy:-1000, wh:0},
+                  {wx:18.2, wy:-1000, wh: 0}, {wx:18.2, wy:0.2, wh:0} ],
+                  color);
+
+  // mountains in horizon
+
+    var color = "#AABBFF";
+
+    draw_shape( [ {wx:40000, wy:15000, wh:0}, {wx:40000, wy:500, wh:2400},
+                  {wx:40000, wy:0, wh:2500}, {wx:40000, wy:-14000, wh:0} ],
+                  color, color );
+    draw_shape( [ {wx:-25000, wy:-40000, wh:0}, {wx:-25000, wy:-30000, whi:800},
+                  {wx:-25000, wy:-10000, wh:900}, {wx:-25000, wy:-1000, wh:900},
+                  {wx:-25000, wy:1000, wh:1200}, {wx:-25000, wy:9000, wh:1300},
+                  {wx:-25000, wy:15000, wh:1150}, {wx:-25000, wy:25000, wh:700},
+                  {wx:-25000, wy:30000, wh:800}, {wx:-25000, wy:40000, wh:0} ],
+                   color, color );
+    draw_shape( [ {wx:-25000, wy:30000, wh:0}, {wx:-24000, wy:30000, wh:800},
+                  {wx:-20000, wy:30000, wh:1400},
+                  {wx:-19000, wy:30000, wh:1200},
+                  {wx:-4000, wy:30000, wh:200},{wx:2000, wy:30000, wh:1300},
+                  {wx:8000, wy:30000, wh:0} ], color, color );
+
+    var color = "#88AACC";
+
+    draw_shape( [ {wx:-20000, wy:-37000, wh:0}, {wx:-20000, wy:-35000, whi:400},
+               {wx:-20000, wy:-33000, wh:300}, {wx:-20000, wy:28000, wh:500},
+               {wx:-20000, wy:-23000, wh:200}, {wx:-20000, wy:20000, wh:700},
+               {wx:-20000, wy:-10000, wh:300}, {wx:-20000, wy:2000, wh:700},
+               {wx:-20000, wy:7000, wh:400}, {wx:-20000, wy:10000, wh:500},
+               {wx:-20000, wy:15000, wh:550}, {wx:-20000, wy:21000, wh:700},
+               {wx:-20000, wy:26000, wh:300}, {wx:-20000, wy:28000, wh:430},
+               {wx:-20000, wy:30000, wh:200}, {wx:-20000, wy:32000, wh:700},
+               {wx:-20000, wy:34000, wh:500}, {wx:-20000, wy:37000, wh:0} ],
+               color, color);
+
+  } // !inside
+
+  // floor
+
+  draw_shape( [{wx:0.2, wy:0.2}, {wx:0.2, wy:23.8}, {wx:23.8, wy:23.8},
+               {wx:23.8, wy:0.2}], "gray");
+
+  // ceiling
+
+  draw_shape( [ {wx:0, wy:0, wh:2}, {wx:0, wy:24, wh:2},
+                {wx:24, wy:24, wh:2}, {wx:24, wy:0, wh:2} ], "#AAAAAA");
+
+  // places
+
+  var cx = Math.round(view_wx);
+  var cy = Math.round(view_wy);
+
+  if (inside) {
+    var xmin = 2;
+    var xmax = 22;
+    var ymin = 2;
+    var ymax = 22;
+  } else if (cy < 9) {
+    var xmin = 16;
+    var xmax = 22;
+    var ymin = 2;
+    var ymax = 8;
+  } else {
+    var xmin = 0;
+    var xmax = -1;
+    var ymin = 0;
+    var ymax = -1;
+  }
+
+  for (var wx = xmin; wx < cx && wx <= xmax; wx++) {
+    for (var wy = ymin; wy < cy && wy <= xmax; wy++) {
+      draw_place(wx, wy);
+    }
+    for (var wy = ymax; wy >= cy && wy >= 0; wy--) {
+      draw_place(wx, wy);
+    }
+  }
+
+  for (var wx = xmax; wx >= cx; wx--) {
+    for (var wy = ymin; wy < cy && wy <= ymax; wy++) {
+      draw_place(wx, wy);
+    }
+    for (var wy = ymax; wy >= cy && wy >= ymin; wy--) {
+      draw_place(wx, wy);
+    }
+  }
+
+  // outside walls
+
+  if (!inside) {
+    draw_shape( [ {wx:17.92, wy:1.8, wh:0}, {wx:17.92, wy:1.8, wh:2},
+                  {wx:18.1, wy:1.98, wh:2}, {wx:18.1, wy:1.98, wh:0} ],
+                "goldenrod" ); // door left side
+    draw_shape( [ {wx:19.9, wy:1.98, wh:0}, {wx:19.9, wy:1.98, wh:2},
+                  {wx:20.08, wy:1.8, wh:2}, {wx:20.08, wy:1.8, wh:0} ],
+                "goldenrod" ); // door right side
+
+    var x_min = 1.8;
+    var x_max = maze_width - 2.8;
+    var y_min = 1.8;
+    var y_max = maze_length - 2.8;
+
+    if (view_wx < x_min) {
+      if (view_wy < y_min) { // front left corner
+        draw_shape( [ {wx:1.8, wy:22.2, wh:0}, {wx:1.8, wy:22.2, wh:2},
+                      {wx:1.8, wy:1.8, wh:2}, {wx:17.92, wy:1.8, wh:2},
+                      {wx:17.92, wy:1.8, wh:0}, {wx:1.8, wy:1.8, wh:0} ],
+                "white" ); // left side wall & front wall left side
+        draw_shape( [ {wx:20.08, wy:1.8, wh:0}, {wx:20.08, wy:1.8, wh:2},
+                      {wx:22.2, wy:1.8, wh:2}, {wx:22.2, wy:1.8, wh:0} ],
+                "white" ); // front wall right side
+        draw_wall_text();
+        draw_vent();
+      } else if (view_wy < y_max) { // left
+        draw_shape( [ {wx:1.8, wy:22.2, wh:0}, {wx:1.8, wy:22.2, wh:2},
+                      {wx:1.8, wy:1.8, wh:2}, {wx:1.8, wy:1.8, wh:0} ],
+                "white" ); // left side wall
+        draw_vent();
+      } else { // back left corner
+        draw_shape( [ {wx:22.2, wy:22.2, wh:0}, {wx:22.2, wy:22.2, wh:2},
+                      {wx:1.8, wy:22.2, wh:2}, {wx:1.8, wy:1.8, wh:2},
+                      {wx:1.8, wy:1.8, wh:0}, {wx:1.8, wy:22.2, wh:0} ],
+                "white" );  // back & left side walls
+        draw_vent();
+        draw_backdoor()
+      }
+    } else if (view_wx > x_max) {
+      if (view_wy < y_min) { // front right corner
+        draw_shape( [ {wx:1.8, wy:1.8, wh:0}, {wx:1.8, wy:1.8, wh:2},
+                      {wx:17.92, wy:1.8, wh:2}, {wx:17.92, wy:1.8, wh:0} ],
+                "white" ); // front wall left side
+        draw_shape( [ {wx:20.08, wy:1.8, wh:0}, {wx:20.08, wy:1.8, wh:2},
+                      {wx:22.2, wy:1.8, wh:2}, {wx:22.2, wy:1.8, wh:0},
+                      {wx:22.2, wy:1.8, wh:2}, {wx:22.2, wy:22.2, wh:2},
+                      {wx:22.2, wy:22.2, wh:0}, {wx:22.2, wy:1.8, wh:0} ],
+                "white" ); // right wall
+        draw_wall_text();
+        draw_hatch();
+      } else if (view_wy < y_max) { // right
+        draw_shape( [ {wx:22.2, wy:1.8, wh:0}, {wx:22.2, wy:1.8, wh:2},
+                      {wx:22.2, wy:22.2, wh:2}, {wx:22.2, wy:22.2, wh:0} ],
+                "white" ); // right wall
+        draw_hatch();
+      } else { // back right corner
+        draw_shape( [ {wx:22.2, wy:22.2, wh:0}, {wx:22.2, wy:1.8, wh:0},
+                      {wx:22.2, wy:1.8, wh:2}, {wx:22.2, wy:22.2, wh:2},
+                      {wx:22.2, wy:22.2, wh:2}, {wx:1.8, wy:22.2, wh:2},
+                      {wx:1.8, wy:22.2, wh:0} ],
+                "white" ); // right & back walls
+        draw_hatch();
+        draw_backdoor()
+      }
+    } else {
+      if (view_wy < y_max) { // front
+        draw_shape( [ {wx:1.8, wy:1.8, wh:0}, {wx:1.8, wy:1.8, wh:2},
+                      {wx:17.92, wy:1.8, wh:2}, {wx:17.92, wy:1.8, wh:0} ],
+                "white" ); // front wall left side
+        draw_shape( [ {wx:20.08, wy:1.8, wh:0}, {wx:20.08, wy:1.8, wh:2},
+                      {wx:22.2, wy:1.8, wh:2}, {wx:22.2, wy:1.8, wh:0} ],
+                "white" ); // front wall righ side
+        draw_wall_text();
+      } else { // back
+        draw_shape( [ {wx:22.2, wy:22.2, wh:0}, {wx:22.2, wy:22.2, wh:2},
+                      {wx:1.8, wy:22.2, wh:2}, {wx:1.8, wy:22.2, wh:0} ],
+                "white" ); // back wall
+        draw_backdoor()
+      }
+    }
+  }
+
+  // cpmtrols
+
+  var xL = 0.7 * image_half_width;
+  var xM = image_half_width;
+  var xR = 1.3 * image_half_width;
+
+  var y = 570;
+
+  image.fillStyle = "black";
+  image.strokeStyle = "white";
+  image.lineWidth = 3;
+
+  image.beginPath();
+  image.arc(xL, y, 19, -pi, pi);
+  image.fill();
+  image.stroke();
+
+  image.beginPath();
+  image.arc(xM, y, 19, -pi, pi);
+  image.fill();
+  image.stroke();
+
+  image.beginPath();
+  image.arc(xR, y, 19, -pi, pi);
+  image.fill();
+  image.stroke();
+
+  image.fillStyle = "white";
+
+  image.beginPath();
+  image.moveTo(xL + 2, y + 12);
+  image.lineTo(xL - 12, y);
+  image.lineTo(xL + 2, y - 12);
+  image.lineTo(xL + 2, y - 2);
+  image.lineTo(xL + 12, y - 2);
+  image.lineTo(xL + 12, y + 2);
+  image.lineTo(xL + 2, y + 2);
+  image.fill();
+
+  image.beginPath();
+  image.moveTo(xM - 12, y);
+  image.lineTo(xM, y - 12);
+  image.lineTo(xM + 12, y);
+  image.lineTo(xM + 2, y);
+  image.lineTo(xM + 2, y + 12);
+  image.lineTo(xM - 2, y + 12);
+  image.lineTo(xM - 2, y);
+  image.fill();
+
+  image.beginPath();
+  image.moveTo(xR - 2, y - 12);
+  image.lineTo(xR + 12, y);
+  image.lineTo(xR - 2, y + 12);
+  image.lineTo(xR - 2, y + 2);
+  image.lineTo(xR - 12, y + 2);
+  image.lineTo(xR - 12, y - 2);
+  image.lineTo(xR - 2, y - 2);
+  image.fill();
+
+} // draw
+
+////////////////////////////////////////////////////////////////////////////////
+
+var symbol_image = [
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAAAXNS"
+      +"R0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABA"
+      +"AEAAKACAAQAAAABAAAAEqADAAQAAAABAAAAEgAAAACaqbJVAAAASklEQVQ4EWNkYGD4D8"
+      +"QY4P9/rMIMjIyMGGpBAkxYRckQHDWIcKCBogB79BDWi6JiNLBRggMrh2phxILVeKDgaF6"
+      +"DhwzVAptqBgEAzBQII7nqoxcAAAAASUVORK5CYII=",
+
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAAAXNS"
+      +"R0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABA"
+      +"AEAAKACAAQAAAABAAAAEqADAAQAAAABAAAAEgAAAACaqbJVAAAAPElEQVQ4EWP8DwQMWA"
+      +"AjIyMWUQYGHMoZmLCqJkNw1CDCgTYaRkMxjEAZCmteI+wZVBWj0Y8aHth4VAsjAEwTCB5"
+      +"FaXVWAAAAAElFTkSuQmCC",
+
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAAAXNS"
+      +"R0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABA"
+      +"AEAAKACAAQAAAABAAAAEqADAAQAAAABAAAAEgAAAACaqbJVAAAASklEQVQ4EWP8DwQMWA"
+      +"AjIyMWUQYGHMoZmLCqJkNw1CDCgQaKGqyxRlgrqorRwEYND2w8qoURCzbTQWK48hSuPEg"
+      +"1F40ahCtKEOIA1iULIGvOqaoAAAAASUVORK5CYII=",
+
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAAAXNS"
+      +"R0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABA"
+      +"AEAAKACAAQAAAABAAAAEqADAAQAAAABAAAAEgAAAACaqbJVAAAAOUlEQVQ4EWNkYGD4D8"
+      +"QUAyaKTYAaMGoQ4ZBkwaXk/3/skcnIyIhVy2hgYw0WFMHRMEIJDqycYRxGAHfZBCV0pZ4"
+      +"qAAAAAElFTkSuQmCC" ];
+
+var TASK_SYMBOL = document.getElementById("task-symbol");
+
+function show_task(k) {
+  if (k < 0) {
+    if (score < 5) {
+      TASK.setAttribute("data-task", "enter");
+    } else {
+      TASK.setAttribute("data-task", "completed");
+      setTimeout(open_popup, 1000, FINALE);
+    }
+  } else {
+    var next = score + 1;
+    if (k == next || k == 1 && next == 5) score = next;
+    if (score < 5) {
+      TASK.setAttribute("data-task", "find");
+      TASK_SYMBOL.src = symbol_image[score % 4];
+    } else {
+      TASK.setAttribute("data-task", "exit");
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////////////////////////
+
+var moving = false;
+var walking = false;
+var move_duration = 1;
+var old_time = 0;
+var old_wx = view_wx;
+var old_wy = view_wy;
+var old_wd = 0;
+var new_time = 0;
+var new_wx = view_wx;
+var new_wy = view_wy;
+var new_wd = 0;
+var next_action = null;
+
+function animate(clock) {
+
+ if (moving && clock < new_time && new_time < clock + 3000) {
+    var old_wgt = (new_time - clock) / move_duration;
+    var new_wgt = 1 - old_wgt;
+    view_wx = old_wgt * old_wx + new_wgt * new_wx;
+    view_wy = old_wgt * old_wy + new_wgt * new_wy;
+    view_wd = old_wgt * old_wd + new_wgt * new_wd;
+    view_ws = Math.sin(half_pi * view_wd);
+    view_wc = Math.cos(half_pi * view_wd);
+  } else {
+    if (moving) {
+      view_wx = new_wx;
+      view_wy = new_wy;
+      view_wd = new_wd;
+      view_ws = (new_wd == 1 ? 1 : new_wd == 3 ? -1 : 0);
+      view_wc = (new_wd == 0 ? 1 : new_wd == 2 ? -1 : 0);
+      if (new_wd != old_wd) {
+        var k = features(new_wx, new_wy);
+        if (k == [1, 2, 8, 7][new_wd]) {
+          show_task([1, 2, 4, 3][new_wd]);
+        } else if (k == [7, 1, 2, 8][new_wd]) {
+          show_task([3, 1, 2, 4][new_wd]);
+        }
+      }
+    }
+    moving = false;
+    if (walking && !next_action) {
+      next_action = 'w';
+    }
+    if (next_action) {
+      var action = next_action;
+      next_action = null;
+      moving = true;
+      move_duration = 1000;
+      if (action != 'b') {
+        new_wx = Math.round(2 * view_wx) / 2;
+        new_wy = Math.round(2 * view_wy) / 2;
+        new_wd = Math.round(view_wd);
+        old_wx = view_wx;
+        old_wy = view_wy;
+        old_wd = view_wd;
+      }
+      switch (action) {
+        case 'w': { // walk
+          next_action = 's';
+        } // go to case 's'
+        case 's': { // step
+          if (old_wx < -100) {
+            new_wx = -100;
+          } else if (old_wx > 100) {
+            new_wx = 100;
+          } else if (old_wy < -100) {
+            new_wy = -100;
+          } else if (old_wy > 100) {
+            new_wy = 100;
+          } else { 
+            new_wx = old_wx + view_ws;
+            new_wy = old_wy + view_wc;
+            var c = features(new_wx, new_wy);
+            switch (c) {
+              case 19:
+              case 10:
+              case 11:
+              case 12:
+              case 9: { // only a half step
+                move_duration = 500;
+                new_wx = (5 * old_wx + 3 * new_wx) / 8;
+                new_wy = (5 * old_wy + 3 * new_wy) / 8;
+                next_action = 'b';
+                walking = false;
+              } break;
+              case 1:
+              case 2:
+              case 7:
+              case 8:
+              case 13: {
+                next_action = null;
+                walking = false;
+              } break;
+              case 17: {
+                if (new_wd % 2 == 0) {
+                  next_action = null;
+                  walking = false;
+                }
+              } break;
+              case 18: {
+                if (new_wd % 2 == 1) {
+                  next_action = null;
+                  walking = false;
+                }
+              } break;
+              case 14: {
+                if (inside) {
+                  old_wx = 28 - view_wy;
+                  old_wy = view_wx - 12;
+                  old_wd = (view_wd + 3) & 3;
+                  view_ws = Math.round(Math.sin(half_pi * old_wd));
+                  view_wc = Math.round(Math.cos(half_pi * old_wd));
+                  inside = false;
+                } else {
+                  old_wx = 12 + view_wy;
+                  old_wy = 28 - view_wx;
+                  old_wd = (view_wd + 1) & 3;
+                  view_ws = Math.round(Math.sin(half_pi * old_wd));
+                  view_wc = Math.round(Math.cos(half_pi * old_wd));
+                  inside = true;
+                }
+                new_wx = old_wx + view_ws;
+                new_wy = old_wy + view_wc;
+                new_wd = old_wd;
+                view_wx = old_wx;
+                view_wy = old_wy;
+                view_wd = old_wd;
+              } break;
+              case 0: {
+                switch (new_wd) {
+                  case 0: {
+                    old_wx = 13;
+                    old_wy = 3;
+                    old_wd = 3;
+                    new_wx = 12;
+                    new_wy = 3;
+                    new_wd = 3;
+                    view_wx = 13;
+                    view_wy = 3;
+                    view_wd = 3;
+                    view_wc = 0;
+                    view_ws = -1;
+                  } break;
+                  case 1: {
+                    old_wx = 3;
+                    old_wy = 13;
+                    old_wd = 2;
+                    new_wx = 3;
+                    new_wy = 12;
+                    new_wd = 2;
+                    view_wx = 3;
+                    view_wy = 13;
+                    view_wd = 2;
+                    view_wc = -1;
+                    view_ws = 0;
+                  } break;
+                  case 2: {
+                    old_wx = 11;
+                    old_wy = 3;
+                    old_wd = 1;
+                    new_wx = 12;
+                    new_wy = 3;
+                    new_wd = 1;
+                    view_wx = 11;
+                    view_wy = 3;
+                    view_wd = 1;
+                    view_wc = 0;
+                    view_ws = 1;
+                  } break;
+                  case 3: {
+                    old_wx = 3;
+                    old_wy = 11;
+                    old_wd = 0;
+                    new_wx = 3;
+                    new_wy = 12;
+                    new_wd = 0;
+                    view_wx = 3;
+                    view_wy = 11;
+                    view_wd = 0;
+                    view_wc = 1;
+                    view_ws = 0;
+                  } break;
+                } // switch (new_wd)
+              } break;
+              case 16: {
+                if (view_wd == 0) {
+                  show_task(score);
+                } else {
+                  show_task(-1);
+                }
+              } break;
+            } // switch (c)
+          } // if
+        } break;
+        case 'b': { // step back
+          move_duration = 500;
+          new_wx = old_wx;
+          new_wy = old_wy;
+          old_wx = view_wx;
+          old_wy = view_wy;
+        } break;
+        case 'L': { // turn left
+          old_wd = view_wd < 0.5 ? 4 : view_wd;
+          new_wd = Math.round(old_wd - 1);
+        } break;
+        case 'R': { // turn righ
+          old_wd = view_wd  > 2.5 ? -1 : view_wd;
+          new_wd = Math.round(old_wd + 1);
+        } break;
+        default: {
+          moving = false;
+          move_duration = 0;
+        } break;
+      } // switch (action)
+      old_time = clock;
+      new_time = clock + move_duration;
+    } // if
+  } // if
+  draw();
+  if (moving) {
+    requestAnimationFrame(animate);
+  }
+}
+
+function set_action(action) {
+  if (!next_action) {
+    next_action = action;
+    if (!moving) {
+      requestAnimationFrame(animate);
+    }
+  }
+}
+
+function do_action(key) {
+  switch(key) {
+    case 'l':
+    case 'L': {
+      set_language();
+      draw();
+    } break;
+    case 'x':
+    case 'X':
+    case 'Escape': {
+      close_popup();
+    } break;
+    case '1':
+    case '4':
+    case '7':
+    case 'ArrowLeft': {
+      set_action('L');
+    } break;
+    case '3':
+    case '6':
+    case '9':
+    case 'ArrowRight': {
+      set_action('R');
+    } break;
+    case '2':
+    case '5':
+    case '8':
+    case 'ArrowUp': {
+      walking = true;
+      set_action('w');
+    } break;
+
+    default: {
+      return false;
+    }
+  }
+  return true;
+}  
+
+var MAIN = document.getElementById("main");
+var TOP = document.getElementById("top");
+
+image_half_width = Math.floor(IMAGE.width / 2);
+image_horizon_height = Math.floor(IMAGE.height / 3);
+image_width = IMAGE.width;
+image_height = IMAGE.height;
+var image_scale = 0.54 * image_half_width;
+
+function initial_resize() {
+
+  var scale_h = (window.innerWidth - 20) / 1215;
+  var scale_v = (window.innerHeight - 20) / 690;
+
+  if (scale_h < scale_v) {
+    MAIN.style.scale = scale_h;
+  } else {
+    MAIN.style.scale = scale_v;
+  }
+}
+
+// UI actions
+
+var down = null; // last pressed key
+
+function stop_action(e) {
+  walking = false;
+  down = null;
+}
+
+// - keyboard actions
+
+function onkeydown_normal(e) {
+  if (down) {
+    e.preventDefault();
+  } else {
+    down = e.key;
+    if (do_action(e.key)) {
+      e.preventDefault();
+    }
+  }
+}
+
+function onkeydown_popup(e) {
+  var key = e.key;
+  if (down) {
+    e.preventDefault();
+  } else if (key != 'L' && key != 'l') {
+    if (key.length == 1 || key.startsWith('Arrow') || key == 'Escape') {
+      onkeydown = onkeydown_normal;
+      close_popup();
+      onkeydown_normal(e);
+    }
+  } else {
+    set_language();
+    draw();
+  }
+}
+
+onkeyup = stop_action;
+
+function onkeydown_lang(e) {
+  if (!down && e.key == "Enter") {
+    down = e.key;
+    set_language(this.id.substring(5));
+    draw();
+    e.preventDefault();
+  }
+}
+
+// - mouse actions
+
+function onmousedown_normal(e) {
+  close_popup();
+  if (!down && e.offsetY > image_horizon_height) {
+    var x = e.offsetX;
+    if (x < 0.8 * image_half_width) {
+      down = 'ArrowLeft';
+    } else if (x > 1.2 * image_half_width) {
+      down = 'ArrowRight';
+    } else {
+      down = 'ArrowUp';
+    }
+    do_action(down);
+  }
+  e.stopPropagation();
+}
+
+function mouse_lang_action(e) {
+  if (!down) {
+    down = 'L';
+    set_language(this.id.substring(5));
+    draw();
+  }
+  e.stopPropagation();
+}
+
+INTRO.onmousedown = close_popup;
+FINALE.onmousedown = close_popup;
+
+function onmousedown_lang_key(e) {
+  if (!down) {
+    down = 'L';
+    set_language();
+    draw();
+  }
+  e.stopPropagation();
+}
+
+onmouseup = stop_action;
+
+function initial_language_action(new_language) {
+  set_language(typeof(new_language) == 'string' ? new_language : null);
+
+  image.fillStyle = "#FAFAFA";
+  image.fillRect(0, 0, 1200, 600);
+  image.fillStyle = "black";
+  image.font = "36px serif";
+  var textpos = 400;
+  if (ui_language != 'suomi') {
+    image.fillText( "Kielen voit vaihtaa klikkaamalla tähän tai painamalla L.",
+        100, textpos );
+    textpos += 70;
+  }
+  if (ui_language != 'svenska') {
+    image.fillText( "Du kan byta språk genom att clicka här eller trycka på L.",
+        100, textpos );
+    textpos += 70;
+  }
+  if (ui_language != 'common') {
+    image.fillText(
+        "You can switch the language by clicking here or pressing L.",
+        100, textpos );
+    textpos += 70;
+  }
+  if (ui_language == 'suomi') {
+    image.fillText(
+        "Kun olet valinnut kielen, klikkaa tähän tai paina X.",
+        220, 190 );
+  } else if (ui_language == 'svenska') {
+    image.fillText( 
+        "När du har valt ett språk klickar du här eller trycker på X.",
+        220, 190 );
+  } else {
+    image.fillText( "Once you have selected a language, click here or press X.",
+        220, 190 );
+  }
+  image.beginPath();
+  image.arc(1155, 45, 20, -pi, pi);
+  image.fill();
+
+  for (var pos = 0; pos < 500; pos += 72) {
+    image.beginPath();
+    image.moveTo(70, pos + 60);
+    image.lineTo(70, pos + 15);
+    image.lineTo(60, pos + 15);
+    image.lineTo(75, pos);
+    image.lineTo(90, pos + 15);
+    image.lineTo(80, pos + 15);
+    image.lineTo(80, pos + 60);
+    image.fill();
+  }
+
+  image.fillStyle = "white";
+  image.font = "bold 32px sans-serif";
+  image.fillText("X", 1144, 57);
+}
+
+function onmousedown_initial_lang(e) {
+  var id = this.id;
+  var new_language = (id.startsWith('lang-') ? this.id.substring(5) : null);
+  initial_language_action(new_language);
+  e.stopPropagation();
+}
+
+document.getElementById("lang-common").onmousedown = onmousedown_initial_lang;
+document.getElementById("lang-suomi").onmousedown = onmousedown_initial_lang;
+document.getElementById("lang-svenska").onmousedown = onmousedown_initial_lang;
+document.getElementById("menu-lang").onmousedown = onmousedown_initial_lang;
+
+function start() {
+  onresize = function () {
+    initial_resize();
+    draw();
+  }
+  onresize();
+  setTimeout( function () {
+                TASK.style.display = "block";
+                INTRO.style.display = "block";
+              }, 1000);
+  onkeydown = onkeydown_popup;
+  document.getElementById("lang-common").onkeydown = onkeydown_lang;
+  document.getElementById("lang-suomi").onkeydown = onkeydown_lang;
+  document.getElementById("lang-svenska").onkeydown = onkeydown_lang;
+  IMAGE.onmousedown = onmousedown_normal;
+  document.getElementById("lang-common").onmousedown = mouse_lang_action;
+  document.getElementById("lang-suomi").onmousedown = mouse_lang_action;
+  document.getElementById("lang-svenska").onmousedown = mouse_lang_action;
+  document.getElementById("lang-key").onmousedown = onmousedown_lang_key;
+  document.getElementById("menu-lang").onmousedown = onmousedown_lang_key;
+}
+
+onkeydown = function(e) {
+  down = e.key;
+  if (e.key == 'l' || e.key == 'L') {
+    initial_language_action();
+  } else if (e.key == 'x' || e.key == 'X') {
+    start();
+  }
+  e.stopPropagation();
+};
+
+function onmousedown_initial(e) {
+  if (e.offsetX < 160 || e.offsetY > 288) {
+    initial_language_action();
+  } else {
+    start();
+  }
+  e.stopPropagation();
+}
+
+onresize = function () {
+  initial_resize();
+  initial_language_action('common');
+}
+
+onresize();
+
+IMAGE.onmousedown = onmousedown_initial;
+
+}
+
+</script>
+<style>
+
+  body {
+    padding: 2px;
+    overflow: auto;
+    cursor:default;
+    -webkit-user-select: none;
+    user-select: none;
+    background-color: #FAFAFA;
+  }
+
+  #main {
+    display: none;
+    width: 1240px;
+    padding: 5px;
+    postition: relative;
+    transform-origin: 0 0;
+  }
+
+  .common, .suomi, .svenska {
+    display: none;
+  }
+
+  #main[data-lang="common"] .common {
+    display: block;
+  }
+
+  #main[data-lang="suomi"] .suomi {
+    display: block;
+  }
+
+  #main[data-lang="svenska"] .svenska {
+    display: block;
+  }
+
+  #main[data-lang="common"] span.common {
+    display: inline;
+  }
+
+  #main[data-lang="suomi"] span.suomi {
+    display: inline;
+  }
+
+  #main[data-lang="svenska"] span.svenska {
+    display: inline;
+  }
+
+  #top {
+    position: relative;
+    width: 1200px;
+    transform-origin: 0 0;
+  }
+
+  h1 {
+    margin-top: 0;
+  }
+
+  h1 > div {
+    display: inline-block;
+  }
+
+  .key {
+    position: relative;
+    top: -2px;
+    padding: 2px 9px;
+    border-radius: 25px;
+    font-family: sans-serif;
+    font-size: 24px;
+    font-weight: bold;
+    color: white;
+    background-color: black;
+  }
+
+  #menu-lang {
+    position: relative;
+    top: -10px;
+    float: left;
+    font-size: 16px;
+    font-weight: normal;
+    padding-right: 200px;
+  }
+
+  td {
+    padding: 0px 5px;
+  }
+
+  #lang-key {
+    padding-right: 10px;
+  }
+
+  #task {
+    display: none;
+    float: right;
+    position: relative;
+    top: 15px;
+    font-size: 28px;
+    font-weight: normal;
+  }
+
+  #task > span {
+    display: none;
+  }
+
+  #task[data-task="enter"] .task-enter {
+    display: inline;
+  }
+
+  #task[data-task="find"] .task-find {
+    display: inline;
+  }
+
+  #task[data-task="exit"] .task-exit {
+    display: inline;
+  }
+
+  #task[data-task="completed"] .task-completed {
+    display: inline;
+  }
+
+  canvas, xcanvas {
+    transform-origin: 0 0;
+  }
+
+  #noimage {
+    padding: 20px;
+    font-size: 48px;
+  }
+
+  #left, #up, #down, #right {
+    font-size: 64px;
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  #intro {
+    display: none;
+    position: absolute;
+    top: 15%;
+    left: 20%;
+    right: 20%;
+    border: 2px solid black;
+    background-color: white;
+    padding: 30px;
+    text-align: center;
+    font-size: 32px;
+  }
+
+  #intro > p {
+    margin: 16px;
+  }
+
+  #intro small {
+    display: block;
+    margin: 0px 120px;
+    font-size: 24px;
+  }
+
+  #invited {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  #finale {
+    display: none;
+    position: absolute;
+    top: 25%;
+    left: 25%;
+    right: 25%;
+    border: 2px solid black;
+    background-color: white;
+    padding: 30px;
+    text-align: center;
+    font-size: 32px;
+  }
+
+  .notice {
+    padding-left: 80px;
+    padding-right: 80px;
+  }
+
+  #noscript {
+    padding: 20px;
+    font-size: 32px;
+  }
+
+</style>
+</head>
+<body autofocus>
+<div id="main" data-lang="common">
+<div id="top">
+<table id="menu-lang">
+  <tr><td rowspan="3"><span id="lang-key" class="key">L</span>
+      <td id="lang-common" tabindex="0">Common</td></tr>
+  <tr><td id="lang-suomi" tabindex="0">Suomi</td></tr>
+  <tr><td id="lang-svenska" tabindex="0">Svenska</td></tr>
+</table>
+<div id="task" data-task="enter">
+<span class="task-enter">
+  <span class="common">Enter the Impossible Maze</span>
+  <span class="suomi">Mene sisään Mahdottomaan sokkeloon</span>
+  <span class="svenska">Gå in i den Omöjliga labyrinten</span>
+</span>
+<span class="task-find">
+  <span class="common">Find black and white and </span>
+  <span class="suomi">Etsi musta ja valkoinen ja </span>
+  <span class="svenska">Sök svart och vitt och </span>
+  <img id="task-symbol"></img>
+</span>
+<span class="task-exit">
+  <span class="common">Exit the Impossible Maze</span>
+  <span class="suomi">Tule ulos Mahdottomasta sokkelosta</span>
+  <span class="svenska">Kom ut ur den Omöjliga labyrinten</span>
+</span>
+<span class="task-completed">
+  <span class="common">Completed</span>
+  <span class="suomi">Valmis</span>
+  <span class="svenska">Slutfört</span>
+</span>
+</div> <!-- task -->
+<h1>
+<span class="common">Impossible Maze</span>
+<span class="suomi">Mahdoton sokkelo</span>
+<span class="svenska">Omöjlig labyrint</span>
+</h1>
+</div> <!-- top -->
+<div>
+  <canvas id="image" width="1200" height="600" tabindex="0">
+    <div id="noimage" style="oveflow:scroll">
+      <p>Your browser does not support this page.<br>Use another browser.</p>
+      <p>Selaimesi ei tue tätä sivua.<br>Käytä toista selainta.</p>
+      <p>Din webbläsare stöder inte den här sidan.<br>Använd en annan
+         webbläsare.</p>
+    </div>
+  </canvas>
+</div>
+<div id="intro">
+  <div class="key" style="float:right">X</div>
+  <p class="common"><big>Welcome to the Impossible Maze!</big></p>
+  <p class="suomi"><big>Tervetula Mahdottomaan sokkeloon!</big></p>
+  <p class="svenska"><big>Välkommen till den Omöjliga labyrinten!</big></p>
+  <p class="common" id="invited">You are invited to perform five tasks in the
+       Impossible Maze.</p>
+  <p class="suomi">Sinut on kutsuttu suorittamaan viisi tehtävää Mahdottomassa
+       sokkelossa.</p>
+  <p class="svenska" id="invited">Du är inbjuden att utföra fem uppgifter i
+       den Omöjliga labyrinten</p>
+  <p class="common">Your next task is shown on the top of the game area.</p>
+  <p class="suomi">Seuraava tehtäväsi näkyy pelin yläpuolella.</p>
+  <p class="svenska">Din nästa uppgift visas ovanför spelet.</p>
+  <p class="common"><small>You can play with array or number keys
+     or with a mouse or equivalent.</small></p>
+  <p class="suomi"><small>Voit pelata nuoli- tai numeronäppäimillä
+     tai hiirellä tai vastaavalla.</small></p>
+  <p class="svenska"><small>Du kan spela med pil- eller siffertangenter,
+     eller med en mus eller motsvarande.</small></p>
+</div>
+<div id="finale">
+  <div class="key" style="float:right">X</div>
+  <p class="common"><big>Congratulations!</big></p>
+  <p class="suomi"><big>Onnittelut!</big></p>
+  <p class="svenska"><big>Gratulerar!</big></p>
+  <p class="common">You have perfomed all the tasks and
+    found your way out of the Impossible Maze.</p>
+  <p class="suomi">Olet suorittanut kaikki tehtävät ja päässyt
+    ulos Mahdottomasta sokkelosta.</p>
+  <p class="svenska">Du har utfört alla uppgifter och hittat din väg ut
+     ur den Omöjliga labyrinten.</p>
+  <p class="common notice"><small>Did you notice what is impossible
+    in the Impossible Maze?</small></p>
+  <p class="suomi notice"><small>Huomasitko, mikä Mahdottomassa
+    sokkelossa on mahdotonta?</small></p>
+  <p class="svenska notice"><small>Har du lagt märke till vad som är
+    omöjligt i den Omöjliga labyrinten?</small></p>
+</div>
+</div> <!-- main -->
+<div id="noscript">
+<p>Your browser does not support this game. This game requires that your browser supports JavaScript and that JavaScript is not prohibited in your browser settings. Change your browser settings or use another browser.
+</p>
+<p>Selaimesi ei tue tätä peliä.
+Tämä peli edellyttää, että selain tukee JavaScriptiä ja että JavaScriptin
+käyttöä ei ole kielletty selaimen asetuksissa.
+Muuta selaimesi asetuksia tai käytä toista selainta.
+</p>
+<p>Din webbläsare stöder inte det här spelet. Det här spelet kräver att din webbläsare stöder JavaScript och att JavaScript inte är förbjudet i dina webbläsarinställningar. Ändra dina webbläsarinställningar eller använd en annan webbläsare.</p>
+</div> <!-- noscript -->
+</body>
+</html>
